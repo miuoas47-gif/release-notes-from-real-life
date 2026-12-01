@@ -12,7 +12,7 @@ Every product ships release notes. So does a life — we just never write them d
 python3 main.py
 ```
 
-This writes `release-notes.md` and `release-notes.html` to `/output` (set `MAKEFUN_OUTPUT_DIR` to write elsewhere). No arguments, no network, no clock, no randomness — the same bytes on every run. The notes come from the bundled `life.json` dataset: eight releases, from learning to walk to learning to say no.
+This writes `release-notes.md` and `release-notes.html` to `/output` (set `MAKEFUN_OUTPUT_DIR` to write elsewhere). No arguments, no network, no clock, no randomness — the same bytes on every run. The notes come from the bundled `life.json` dataset: nine releases, from learning to walk to learning to say no.
 
 ---
 
