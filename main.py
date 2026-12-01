@@ -21,6 +21,67 @@ import sys
 SECTION_ORDER = ["Added", "Changed", "Fixed", "Removed", "Deprecated", "Known issues"]
 
 
+def issue_key(item):
+    """Normalise a known-issue line so repeats can be recognised.
+
+    Parenthetical asides are stripped, the text is lower-cased, punctuation
+    is dropped, and only the first six words are kept: enough to match
+    "Still cannot fold a fitted sheet" across releases even when each
+    release words the tail of the sentence differently.
+    """
+    core = item.split("(")[0].lower()
+    words = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in core).split()
+    return " ".join(words[:6])
+
+
+def carried_from(data, release_index, item):
+    """Return the version an issue was first seen in, or None.
+
+    Looks at every earlier release for a known issue with the same key.
+    The earliest match wins, so a bug that has survived three releases
+    is traced back to where it started, not where it was last noticed.
+    """
+    key = issue_key(item)
+    if not key:
+        return None
+    for earlier in data["releases"][:release_index]:
+        for old in earlier["sections"].get("Known issues", []):
+            if issue_key(old) == key:
+                return earlier["version"]
+    return None
+
+
+def compute_stats(data):
+    """Count the changelog: releases, items per section, carried issues."""
+    releases = data["releases"]
+    counts = {section: 0 for section in SECTION_ORDER}
+    carried = 0
+    for index, release in enumerate(releases):
+        for section, items in release["sections"].items():
+            counts[section] = counts.get(section, 0) + len(items)
+            if section == "Known issues":
+                for item in items:
+                    if carried_from(data, index, item) is not None:
+                        carried += 1
+    return {
+        "releases": len(releases),
+        "span": "%s-%s" % (releases[0]["version"], releases[-1]["version"]),
+        "total_items": sum(counts.values()),
+        "counts": counts,
+        "carried_issues": carried,
+    }
+
+
+def annotate_issue(data, release_index, item):
+    """Append a carried-over note to a repeated known issue, once."""
+    if "carried over" in item.lower():
+        return item
+    origin = carried_from(data, release_index, item)
+    if origin is None:
+        return item
+    return "%s *(carried over from v%s)*" % (item, origin)
+
+
 def load_data():
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "life.json"), encoding="utf-8") as handle:
@@ -37,8 +98,23 @@ def render_markdown(data):
     lines.append("")
     lines.append("**Versioning:** %s" % data["versioning"])
     lines.append("")
+    stats = compute_stats(data)
+    lines.append("## At a glance")
+    lines.append("")
+    lines.append("- %d releases, versions %s" % (stats["releases"], stats["span"]))
+    lines.append("- %d changelog items in total" % stats["total_items"])
+    for section in SECTION_ORDER:
+        count = stats["counts"].get(section, 0)
+        if count:
+            lines.append("- %s: %d" % (section, count))
+    if stats["carried_issues"]:
+        lines.append("- %d known issue(s) carried over from an earlier release"
+                     % stats["carried_issues"])
+    lines.append("")
     lines.append("---")
-    for release in reversed(data["releases"]):
+    total = len(data["releases"])
+    for position, release in enumerate(reversed(data["releases"])):
+        index = total - 1 - position
         lines.append("")
         lines.append("## %s — “%s”" % (release["version"], release["codename"]))
         lines.append("")
@@ -51,6 +127,8 @@ def render_markdown(data):
             lines.append("### %s" % section)
             lines.append("")
             for item in items:
+                if section == "Known issues":
+                    item = annotate_issue(data, index, item)
                 lines.append("- %s" % item)
             lines.append("")
     lines.append("---")
@@ -109,9 +187,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
 def render_html(data):
     parts = []
+    stats = compute_stats(data)
+    parts.append("<h2>Contents</h2>")
+    parts.append("<ul>")
     for release in reversed(data["releases"]):
-        parts.append("<h2>%s &mdash; &ldquo;%s&rdquo;</h2>" % (
-            html.escape(release["version"]), html.escape(release["codename"])))
+        anchor = "v" + release["version"].replace(".", "-")
+        parts.append('<li><a href="#%s">%s &mdash; &ldquo;%s&rdquo;</a></li>' % (
+            anchor, html.escape(release["version"]),
+            html.escape(release["codename"])))
+    parts.append("</ul>")
+    parts.append('<p class="meta">%d releases, versions %s, %d changelog items; '
+                 '%d known issue(s) carried over from an earlier release.</p>' % (
+                     stats["releases"], stats["span"], stats["total_items"],
+                     stats["carried_issues"]))
+    total = len(data["releases"])
+    for position, release in enumerate(reversed(data["releases"])):
+        index = total - 1 - position
+        anchor = "v" + release["version"].replace(".", "-")
+        parts.append('<h2 id="%s">%s &mdash; &ldquo;%s&rdquo;</h2>' % (
+            anchor, html.escape(release["version"]),
+            html.escape(release["codename"])))
         parts.append('<p class="meta">Released %s. %s</p>' % (
             html.escape(release["date"]), html.escape(release["tagline"])))
         for section in SECTION_ORDER:
@@ -121,6 +216,10 @@ def render_html(data):
             parts.append("<h3>%s</h3>" % html.escape(section))
             parts.append("<ul>")
             for item in items:
+                if section == "Known issues":
+                    origin = carried_from(data, index, item)
+                    if origin is not None and "carried over" not in item.lower():
+                        item = "%s (carried over from v%s)" % (item, origin)
                 parts.append("<li>%s</li>" % html.escape(item))
             parts.append("</ul>")
     footer = data["footer"]
